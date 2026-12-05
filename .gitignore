@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.DS_Store
+Thumbs.db
+.last_verified_sha256
+claim_inventory.json
+verify_report.json
