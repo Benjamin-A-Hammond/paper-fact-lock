@@ -4,7 +4,7 @@
 ![Agent Skill](https://img.shields.io/badge/Agent%20Skill-Antigravity%20%7C%20Codex%20%7C%20Claude%20Code-0F766E)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
-**`paper-fact-lock`** 是一个面向科研论文（LaTeX）投稿前核查的 **Agent Skill（智能体技能包）**。它通过「确定性全量扫描 + 四层实验真值下钻 + `Data <-> TeX` 双向断言脚本 + 灰区口径锁定 + `Stop` 生命周期钩子」，将论文正文、表格、配图、数学公式与底层实验数据及源码严格绑定，**在一轮闭环内揪出全部事实与数值错误，终结「检查—修改—再出新错」的无限循环**。
+**`paper-fact-lock`** 是一个面向科研论文（LaTeX）投稿前核查的 **Agent Skill（智能体技能包）**。它通过「Phase 1：确定性全量扫描 + 四层实验真值下钻 + `Data <-> TeX` 双向断言脚本 + 灰区口径锁定 + `Stop` 生命周期钩子」结合「Phase 2：禁用本技能的跨家族双模型零上下文盲审 + 漏检根因反思（最多 2 轮有界修复）」，将论文正文、表格、配图、数学公式与底层实验数据及源码严格绑定，**终结「单模型自审盲区」与「检查—修改—再出新错」的无限循环**。
 
 ---
 
@@ -12,12 +12,13 @@
 
 - [1. 为什么传统的「让 AI 反复检查论文」永远改不完？](#1-为什么传统的让-ai-反复检查论文永远改不完)
 - [2. 核心设计边界（做什么 / 不做什么）](#2-核心设计边界做什么--不做什么)
-- [3. 五步收敛协议与工作原理](#3-五步收敛协议与工作原理)
+- [3. 两阶段收敛与反思协议](#3-两阶段收敛与反思协议)
   - [Step 1：确定性全量定量清单提取（零漏检）](#step-1确定性全量定量清单提取零漏检)
   - [Step 2：四层真值溯源（Four-Layer Ground-Truth Tracing）](#step-2四层真值溯源four-layer-ground-truth-tracing)
   - [Step 3：构建双向断言脚本 `verify_claims.py`](#step-3构建双向断言脚本-verify_claimspy)
   - [Step 4：三桶分流（Three-Bucket Triage）与灰区锁定](#step-4三桶分流three-bucket-triage与灰区锁定)
   - [Step 5：零心算修补与 `Stop` Hook 防回退封存](#step-5零心算修补与-stop-hook-防回退封存)
+  - [Step 6（Phase 2）：跨家族双模型零上下文盲审与漏检反思闭环](#step-6phase-2跨家族双模型零上下文盲审与漏检反思闭环)
 - [4. 仓库目录结构](#4-仓库目录结构)
 - [5. 安装方法](#5-安装方法)
   - [Google Antigravity](#51-google-antigravity)
@@ -67,14 +68,21 @@
 
 ---
 
-## 3. 五步收敛协议与工作原理
+## 3. 两阶段收敛与反思协议
 
 ```mermaid
 flowchart TD
     A["Step 1: 确定性全量扫描<br/>scan_tex_numbers.py 提取全部表格与定量行"] --> B["Step 2: 四层真值溯源<br/>Layer 1 汇总 -> Layer 2 明细 -> Layer 3 原始轨迹 -> Layer 4 冻结源码"]
-    B --> C["Step 3: 双向断言脚本 verify_claims.py<br/>正向重算原始数据 + 反向解析锁定 .tex 字面量"]
+    B --> C["Step 3: 双向断言脚本 verify_claims.py<br/>正向重算原始数据 + 反向解析锁定 .tex 全量数字"]
     C --> D["Step 4: 三桶分流与口径过滤<br/>Bucket A 硬错误必改 | Bucket B 灰区校准一次并锁定 | Bucket C 已锁跳过"]
     D --> E["Step 5: 零心算修补与防回退封存<br/>先过 Python 断言再改 .tex -> 编译 PDF -> 部署 AGENTS.md 与 Stop Hook"]
+    E --> F["Step 6.1–6.2: 禁用本技能的双模型零上下文盲审<br/>从 Codex Astra / Claude Opus / Gemini Neon·Carbon 中取二异构独立重审"]
+    F --> G{"Step 6.3: 底层数据仲裁<br/>是否存在真漏检？"}
+    G -- "否（全为误报/已锁灰区）" --> H["Step 6.3(i): 确认通过并停机<br/>会话中逐条列出否决理由"]
+    G -- "是（发现 Phase 1 漏检）" --> I["Step 6.3(ii): 漏检根因反思<br/>记入 references/miss_reflections.md + 拟定 SKILL.md 补丁提案"]
+    I --> J{"Step 6.4: 零心算修复至 PASS<br/>已重复修复 2 次？"}
+    J -- "否（第 1 次修复后）" --> F
+    J -- "是（达 2 次上限）" --> K["封顶停机<br/>汇总修复项、否决项与 SKILL.md 通用补丁提案待用户确认"]
 ```
 
 ### Step 1：确定性全量定量清单提取（零漏检）
@@ -123,6 +131,19 @@ flowchart TD
 2. **文—表—图同步更新**：若修改涉及指标名称、图例或数据点，同一回合内同步更新画图脚本并重新导出配图。
 3. **编译与守卫封存**：确认 `verify_claims.py` 输出 `VERIFY_CLAIMS PASS`（退出码 `0`），编译生成干净无报错的 PDF，并按 [`references/stop_hook_and_rules_template.md`](./references/stop_hook_and_rules_template.md) 部署目录级 `AGENTS.md` 与工作区 `.agents/hooks.json`。
 
+### Step 6（Phase 2）：跨家族双模型零上下文盲审与漏检反思闭环
+
+在完整修补封存模式（或终检模式）完成 Phase 1 后，单一会话容易对自建的 `verify_claims.py` 产生锚定盲区。Phase 2 启动最多 **2 轮**有界外部盲审与自我反思：
+
+1. **Step 6.1 — 入场门禁**：确认当前修改稿已通过完整版 `verify_claims.py`（非 `--fast`，`0 discrepancies`）且 PDF 编译零报错。
+2. **Step 6.2 — 禁用本技能的双模型零上下文盲审**：
+   - 从 **Codex（`gpt-6.2-astra` high）**、**Claude（`opus`，非交互 `-p` 模式）**、**Gemini（`neon` / `carbon` high，必须派生全新零历史子智能体，严禁父会话自审）** 三大模型家族中选取**两个可用且额度充足的异构模型**并行独立审查（例如本机具备 Codex 与 Gemini 额度但无 Claude 时，采用 `Codex Astra High + 全新 Gemini Carbon High 子会话`）；
+   - **盲审纪律**：严禁盲审模型读取/使用 `paper-fact-lock`、严禁运行或采信 `verify_claims.py` 的 PASS 结论背书、严禁修改任何文件、严禁评价文风与文献格式；但必须读取 `<paper_dir>/AGENTS.md` 中的 `Locked Decisions` 以免重翻已定案灰区。
+3. **Step 6.3 — 真值仲裁与漏检反思**：
+   - **(i) 问题均不属实**：若双模型未发现真问题（所提各项均被底层数据/代码证伪、属于已锁定 Bucket C 或超出范围），确认当前论文没问题并直接结束，**在会话中逐条列出 Step 6.2 所提问题为何被否决**；
+   - **(ii) 存在属实问题（Skill 漏检）**：定位 Phase 1 未能检出该问题的机制根因（如“单行多数字仅部分锚定”、“跨节复用数字时指标定义或工况错位”等），将领域无关的结构化复盘追加记入 [`references/miss_reflections.md`](./references/miss_reflections.md)，并准备 1–3 行通用 `SKILL.md` 补丁提案留待会话末尾交用户确认（不在运行中途自动篡改 `SKILL.md`，防止技能指令膨胀）。
+4. **Step 6.4 — 修复至 PASS 与 2 次封顶**：按 Step 5 零心算铁律修复所有经核实的问题（同步补齐 `verify_claims.py` 双向断言），直至完整 `verify_claims.py` 重新通过。若本修复步骤**已重复执行 2 次**则立即封顶停止（汇总修复项、否决清单、反思记录及 `SKILL.md` 补丁提案）；否则返回 Step 6.1 进行第 2 次盲审验证。
+
 ---
 
 ## 4. 仓库目录结构
@@ -131,15 +152,16 @@ flowchart TD
 
 ```text
 paper-fact-lock/
-├── SKILL.md                                    # 核心技能指令文件（含触发条件与五步收敛协议）
+├── SKILL.md                                    # 核心技能指令文件（Phase 1 五步建锁 + Phase 2 双模型盲审与反思闭环）
 ├── README.md                                   # 详细中文使用文档
 ├── LICENSE                                     # MIT 开源协议
 ├── .gitignore                                  # Python 缓存与运行态忽略规则
 ├── scripts/
-│   ├── scan_tex_numbers.py                     # 全量扫描 .tex 表格与定量声明，输出 JSON 清单
+│   ├── scan_tex_numbers.py                     # 全量扫描 .tex 表格、定量声明与投稿目录清洁度（--check-dir）
 │   └── verify_claims_template.py               # 双向断言脚本模板（含 ROUND_HALF_UP、表格解析、正反向锚点）
 └── references/
-    └── stop_hook_and_rules_template.md         # <paper_dir>/AGENTS.md 与 Antigravity Stop Hook 标准模板
+    ├── stop_hook_and_rules_template.md         # <paper_dir>/AGENTS.md 与 Antigravity Stop Hook 标准模板
+    └── miss_reflections.md                     # Phase 2 盲审抓出的漏检根因账本与通用规则演进提案记录
 ```
 
 **运行环境要求**：Python `3.9+`（仅使用 Python 标准库 `argparse`、`decimal`、`hashlib`、`json`、`pathlib`、`re`、`subprocess`，无需安装第三方依赖；项目中原有的实验数据读取按需复用项目自身的 `.venv`，如 `numpy` / `pandas`）。
@@ -162,9 +184,10 @@ paper-fact-lock/
   git clone https://github.com/Benjamin-A-Hammond/paper-fact-lock.git ~/.gemini/config/skills/paper-fact-lock
   ```
 
-- **单项目工作区安装（仅对当前仓库生效）**：
-  ```bash
-  git clone https://github.com/Benjamin-A-Hammond/paper-fact-lock.git <你的项目根目录>/.agents/skills/paper-fact-lock
+- **同时使用 Codex CLI 与 Antigravity 时的单一真源配置（推荐）**：  
+  在 Windows 上只需克隆一份到 `$HOME\.codex\skills\paper-fact-lock`，再把 Antigravity 全局技能目录设为指向它的目录联接（Junction），无需管理员权限即可彻底杜绝双副本版本漂移：
+  ```powershell
+  New-Item -ItemType Junction -Path "$HOME\.gemini\config\skills\paper-fact-lock" -Target "$HOME\.codex\skills\paper-fact-lock"
   ```
 
 ### 5.2 OpenAI Codex CLI

@@ -53,6 +53,19 @@ class ClaimAudit:
         found = bool(re.search(pattern, text)) if regex else (pattern in text)
         self.ok(not found, cid, f"forbidden regression pattern present in {doc}: {pattern!r}")
 
+    def verify_present_numbers(
+        self, cid: str, text: str, doc: str, valid_tokens: set[str]
+    ) -> None:
+        """Prose-decoupled numerical lock: verify every number/range actually present in `text`
+        against dynamically computed Layer 1-4 `valid_tokens` (no hardcoded prose phrases)."""
+        tokens = re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?(?:--\d+(?:,\d{3})*(?:\.\d+)?)?", text)
+        unknown = [t for t in tokens if t not in valid_tokens]
+        self.ok(
+            not unknown,
+            cid,
+            f"unverified numerical token(s) in {doc}: {unknown} (valid={sorted(valid_tokens)})",
+        )
+
 
 def extract_table_body(tex: str, label: str) -> list[list[str]]:
     """Parse booktabs table body rows between \\midrule and \\bottomrule for `\\label{label}`."""
@@ -83,9 +96,9 @@ def verify_all(fast: bool = False) -> ClaimAudit:
     m_tex = MANUSCRIPT.read_text(encoding="utf-8")
 
     # TODO: Add Layer 1-4 assertions (summary JSON -> per-run JSON -> raw archives -> code constants)
-    # Example:
-    #   audit.close("EXP-SAV-MIN", float(rhu(raw_min_sav, 1)), 12.3, 1e-9)
-    #   audit.has_tex("EXP-SAV-TEX", m_tex, "manuscript.tex", "12.3--15.8\\%")
+    # Derive expected numerical tokens dynamically from raw data (never hardcode prose phrases):
+    #   sav_range = f"{rhu(raw_min_sav, 2)}--{rhu(raw_max_sav, 2)}"
+    #   audit.verify_present_numbers("ABSTRACT-NUMS", abstract, "manuscript.tex", {sav_range, ...})
     audit.ok(len(m_tex) > 0, "INIT-01", "empty manuscript.tex")
     return audit
 
